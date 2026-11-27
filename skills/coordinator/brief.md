@@ -51,7 +51,10 @@ attempts at the same check.
 Before your final report, stop the background shells, monitors and subagents
 you started, unless the user needs one running, such as a server to review.
 
-Whenever you stop, write `REPORT.md` beside this brief, with:
+Whenever you stop, write `REPORT.md` beside this brief with the Write or Edit
+tool, never with a shell heredoc or `echo`: the report quotes commands such
+as `git push --delete`, and a shell command carrying that text trips
+destructive-command hooks and stops you on a confirmation dialog. It holds:
 
 - status: done, waiting on the user's yes, or stopped on a question
 - what changed: files and commits
