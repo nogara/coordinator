@@ -1,0 +1,158 @@
+name: sync-upstream
+
+# Keeps this fork on petekp/coordinator's main. Every day it merges upstream's
+# main into the sync/upstream branch, built fresh on main.
+#
+# - A clean merge whose tests pass is merged into main at once.
+# - A merge with conflicts opens (or updates) one issue that lists the
+#   conflicting files and how to resolve them. Whoever resolves them pushes
+#   sync/upstream and opens its PR.
+# - While such a PR is open, the job never rebuilds the branch. It merges
+#   upstream's newer commits into it, runs the tests and comments the result,
+#   and leaves the merge to a person, because a resolution is a judgment.
+#
+# Tests run here, since a PR opened with GITHUB_TOKEN starts no other workflow.
+# Needs Settings > Actions > General > "Allow GitHub Actions to create and
+# approve pull requests".
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+concurrency: sync-upstream
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: https://github.com/petekp/coordinator.git
+      BRANCH: sync/upstream
+      ISSUE_TITLE: "Upstream sync has conflicts"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --quiet "$UPSTREAM" main
+          up=$(git rev-parse FETCH_HEAD)
+          short=${up:0:7}
+          echo "sha=$short" >> "$GITHUB_OUTPUT"
+
+          open_pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$open_pr" ]; then
+            # Someone's resolution: build on it, never over it.
+            echo "pr=$open_pr" >> "$GITHUB_OUTPUT"
+            git switch --quiet -c "$BRANCH" "origin/$BRANCH"
+            if git merge-base --is-ancestor "$up" HEAD; then
+              echo "state=current" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          else
+            if git merge-base --is-ancestor "$up" HEAD; then
+              echo "state=current" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git switch --quiet -C "$BRANCH"
+          fi
+
+          if git merge --no-edit -m "Merge petekp/coordinator main ($short) into fork" "$up"; then
+            echo "state=merged" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts"
+            git merge --abort
+            echo "state=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Close a settled conflict issue
+        if: steps.merge.outputs.state == 'current' && steps.merge.outputs.pr == ''
+        run: |
+          gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[].number' |
+            while read -r n; do gh issue close "$n" --comment "main already holds upstream \`${{ steps.merge.outputs.sha }}\`."; done
+
+      - name: Run tests
+        id: tests
+        if: steps.merge.outputs.state == 'merged'
+        continue-on-error: true
+        run: python3 -m unittest discover -s tests
+
+      - name: Report conflicts
+        if: steps.merge.outputs.state == 'conflict'
+        run: |
+          sha=${{ steps.merge.outputs.sha }}
+          pr=${{ steps.merge.outputs.pr }}
+          # shellcheck disable=SC2016 # the backticks are Markdown
+          files=$(sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts")
+          if [ -n "$pr" ]; then
+            gh pr comment "$pr" --body "Upstream moved to \`$sha\`, and merging it into this branch conflicts in:
+
+          $files
+
+          Merge \`upstream/main\` into \`$BRANCH\` and push."
+            exit 0
+          fi
+          body="Merging petekp/coordinator main (\`$sha\`) into \`main\` conflicts in:
+
+          $files
+
+          To resolve:
+
+          \`\`\`sh
+          git fetch origin && git fetch $UPSTREAM main
+          git switch -C $BRANCH origin/main
+          git merge FETCH_HEAD   # keep both sides; the fork's calls go through terminals.py
+          python3 -m unittest discover -s tests
+          git push -u origin $BRANCH && gh pr create --base main --head $BRANCH
+          \`\`\`
+
+          This job checks again every day and updates this issue."
+          issue=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body "$body"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi
+
+      - name: Push and merge
+        if: steps.merge.outputs.state == 'merged'
+        run: |
+          sha=${{ steps.merge.outputs.sha }}
+          pr=${{ steps.merge.outputs.pr }}
+          passed=${{ steps.tests.outcome == 'success' }}
+          if [ -n "$pr" ]; then
+            git push origin "$BRANCH"
+            if [ "$passed" = true ]; then
+              gh pr comment "$pr" --body "Merged upstream \`$sha\` into this branch. Tests pass."
+            else
+              gh pr comment "$pr" --body "Merged upstream \`$sha\` into this branch. **Tests fail**: see ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            fi
+            exit 0
+          fi
+          git push --force -u origin "$BRANCH"
+          title="Merge petekp/coordinator main ($sha)"
+          gh pr create --base main --head "$BRANCH" --title "$title" \
+            --body "Upstream's main at \`$sha\`, merged with no conflicts by the sync-upstream job."
+          if [ "$passed" = true ]; then
+            gh pr merge "$BRANCH" --merge --delete-branch
+          else
+            gh pr comment "$BRANCH" --body "**Tests fail** after the merge, so it waits for a person: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
+          # Nothing conflicts any more.
+          gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json number --jq '.[].number' |
+            while read -r n; do gh issue close "$n" --comment "Upstream \`$sha\` merged cleanly."; done
