@@ -5,6 +5,8 @@ domain's fleet watcher runs.
 
 For a notes file in one piece it prints Boundary, Standing yes and Open, or
 only the sections' sizes when the text outside Done is over its limit.
+For either shape, its first line warns when the whole output passes
+CUT_AT_CHARS.
 
 For a notes file whose Later and Done are in a second file it prints the
 whole notes file, with an OVER line first when a part is over its limit.
@@ -12,7 +14,7 @@ Then it prints the first line of each Later item, newest last, up to
 backlog.LATER_LINES_CHARS characters in all, and says how many older items it
 leaves out and on which lines they start. Then it prints each Later item
 that holds an Ask:, and how many local paths in the two files no longer
-exist. Its first line warns when the whole output passes CUT_AT_CHARS.
+exist.
 """
 
 from __future__ import annotations
@@ -106,7 +108,7 @@ def watcher_line(domain: str) -> str:
 def resume_text(domain: str, status: str) -> str:
     notes = backlog.Notes(fleet.domain_files(domain))
     text = f"{notes_to_read_again(notes)}\n\n{status}\n\n{watcher_line(domain)}"
-    if notes.two_files and len(text) > CUT_AT_CHARS:
+    if len(text) > CUT_AT_CHARS:
         text = (f"WARNING  this output is {len(text):,} characters. A tool result over {CUT_AT_CHARS:,} characters "
                 f"can lose its middle, which here holds part of {notes.files.notes.name}. Read "
                 f"{notes.files.notes} in parts.\n\n{text}")

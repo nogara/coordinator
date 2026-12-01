@@ -126,6 +126,7 @@ def as_agent(terminal: dict) -> dict:
         role=labels.get("fleet.role"),
         domain=labels.get("fleet.domain"),
         task=labels.get("fleet.task"),
+        brief=labels.get("fleet.brief"),
         tab_label=(labels.get("where") or "").split(" / ", 1)[-1] if has_own_tab else "",
         space=labels.get("herdr.space"),
         tab=labels.get("herdr.tab"),
@@ -351,21 +352,6 @@ def tab_rename_hint(terminal: dict, tab_label: str) -> str | None:
 def end_terminal(address: str) -> None:
     """End a terminal's program, if it still runs, and remove its record."""
     terminals.current().end(address)
-
-
-def keep_scratch_out_of_git(cwd: str) -> bool:
-    """Make Git ignore the .scratch folder that holds a delegate's brief and report. True when it changed.
-
-    The rule goes in the repo's info/exclude, which is not committed.
-    """
-    if git(cwd, "rev-parse", "--git-dir") is None or git(cwd, "check-ignore", "-q", ".scratch/BRIEF.md") is not None:
-        return False
-    common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    exclude = Path(common) / "info" / "exclude"
-    exclude.parent.mkdir(parents=True, exist_ok=True)
-    existing = exclude.read_text() if exclude.is_file() else ""
-    exclude.write_text(existing + ("" if existing.endswith("\n") or not existing else "\n") + ".scratch/\n")
-    return True
 
 
 def session_of(agent: dict) -> str:

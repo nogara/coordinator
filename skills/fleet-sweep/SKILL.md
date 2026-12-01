@@ -9,7 +9,10 @@ Clean up without being asked. The sweep script decides what is safe to
 delete. Act on its verdicts in the turn you see them, and ask the user only
 about what would lose work.
 
-`<scripts>` below is this skill's `scripts/` folder.
+`<scripts>` below is this skill's `scripts/` folder. Done below is the Done
+section of the domain's second file, `<domain>-later.md`, as the coordinator
+skill's notes.md describes. While the notes file is still in one piece, its
+own Done section is Done.
 
 ## When
 
@@ -26,8 +29,8 @@ its task finishes, so no finished delegate waits for a later sweep.
 
 Pass the domain's main checkouts, any base branches beyond the remote's
 default, and the checkouts that must stay, such as a long-lived release
-worktree. The backlog's Boundary section holds this line; add it when
-missing. The report takes about half a minute and changes nothing. Each row
+worktree. The notes file's Boundary section holds this line; add it when
+missing. The report takes about half a minute and changes nothing but the fast-forward below. Each row
 starts with a verdict:
 
 | Verdict | Meaning | Do |
@@ -36,15 +39,22 @@ starts with a verdict:
 | CLOSE | Finished, but a session still runs there | Close it when it is your delegate, then remove |
 | ASK | Removing it would lose work, or a process the report can't place still runs there | One batched ask to the user |
 | KEEP | In use: open PR, live work, base branch or keep list | Nothing |
+| MAIN | A main checkout the report fast-forwarded, or could not and says why | Tell the user about a checkout it could not move |
+
+With `fast_forward_main_checkouts` set in the coordinator's config, the report
+first fetches each main checkout's remote and runs `git merge --ff-only` when the
+checkout is on the default branch, has no tracked changes and has no local
+commits. It prints the old and new hash, or a MAIN row saying why it left the
+checkout alone. Untracked files do not block it.
 
 Remove every SAFE row, whoever made it: SAFE means nothing would be lost.
-CLOSE and ASK rows are yours to act on only when the backlog's handles name
-them. The others belong to the user's own sessions or another coordinator:
+CLOSE and ASK rows are yours to act on only when the handles in your notes
+name them. The others belong to the user's own sessions or another coordinator:
 name them in your reply and leave them.
 
 A sweep is done when every SAFE row is gone, every CLOSE row of yours is
 gone, and every ASK row of yours is asked about, in this reply or already in
-the backlog.
+an `Ask:` in Open.
 
 ## Act on each verdict
 
@@ -57,8 +67,8 @@ paths: `.scratch/`, `.env`, `evals/results/` and the like. It drops what
 `out/` and `*.log`, except inside a `.scratch/` folder, and prints what it
 dropped. When that folder exists, the new one's name ends in
 `-<YYYYMMDD-HHMMSS>`. Then it removes the worktree and deletes its branch.
-It prints the new path and the branch's hash: put both in the backlog's
-Done line. Each parked folder holds a `.parked-at` file with the time it was
+It prints the new path and the branch's hash: put both in the task's Done
+line. Each parked folder holds a `.parked-at` file with the time it was
 parked. Nothing in this skill deletes parked folders, so a scheduled
 clean-up of the user's, or the user, removes old ones.
 Remove worktrees only this way. `--discard-untracked` is the one way to drop
@@ -68,7 +78,7 @@ changes are untracked files.
 **SAFE landed branches:** `sweep.py prune-branches <repo> --list` lists
 local branches whose PR merged or whose work is on a base branch.
 `sweep.py prune-branches <repo> <branch>...` deletes the ones you name and
-prints each hash. Delete them all, and put the hashes in the backlog's Done
+prints each hash. Delete them all, and put the hashes in the task's Done
 line. Remote branches stay.
 
 **SAFE process:** a process whose folder was deleted, such as a browser
@@ -82,13 +92,18 @@ each one's name, domain, program and session id. `--list` prints them
 and removes nothing. `delegate_end.py --resume` can no longer find a
 removed delegate. `claude --resume <session id>` still opens its session.
 
-**CLOSE**, when the backlog holds its handle:
+**CLOSE**, when your notes hold its handle:
 
 1. Read its `REPORT.md` and its inbox items, which `fleet_status.py` lists.
-   Move each open item that its landing did not settle into the backlog.
+   Move each open item that its landing did not settle into the notes:
+   Open when it is in flight, Later when it is not, and Open while the notes
+   are in one piece.
+   Relay each unsettled entry under the report's "Findings" as the
+   coordinator skill says.
 2. End it with the coordinator skill's
    `scripts/delegate_end.py <name> --now`, adding `--relayed` once its
-   inbox items are in yours. That stops its process, closes its tab and
+   inbox items are in yours and its report's findings are relayed or
+   settled. That stops its process, closes its tab and
    writes an ended record, so the fleet watcher prints no `gone` line for
    it. A watcher armed with a list of delegates is stopped and armed again
    without this one.
@@ -109,7 +124,7 @@ coordinator's. Name it in your reply and leave it.
 **ASK rows:** batch them into one ask, largest first, each with what would
 be lost. A worktree with commits on no remote is real work: ask whether to
 push it, park it, or delete it. To delete it, park it, then `git branch -D`
-the branch and put its hash in the backlog's Done line. Scratch folders the
+the branch and put its hash in the task's Done line. Scratch folders the
 report lists are shared across domains; delete the ones your delegates'
 reports list as theirs, and ask about the rest once, not at every sweep.
 Entries under 100 MB share one row, "N smaller entries untouched 7+ days".
@@ -127,7 +142,7 @@ either keep the branch or move the task to Done.
 
 ## Report what you removed
 
-In the same turn, move the finished items to the backlog's Done section and
-tell the user in one line what you removed and how much disk it freed,
-leaving out the files that moved to `parked/`. List CLOSE rows that aren't
-yours and the open ask, if any.
+In the same turn, take the finished items out of Open, add one line for
+each to Done, and tell the user in one line what you removed and how much
+disk it freed, leaving out the files that moved to `parked/`. List CLOSE
+rows that aren't yours and the open ask, if any.

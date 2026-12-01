@@ -38,7 +38,7 @@ ONE_PIECE_LIMITS_KB = (40, 20)
 TWO_FILE_LIMITS_KB = (20, 100)
 LATER_LINES_CHARS = 3000
 TRIMMED_BY_A_DELEGATE_OVER = CONFIG["trim_by_delegate_over_kb"] * BYTES_PER_KB
-TRIM_STEPS = Path(fleet.SCRIPTS).parent / "backlog-trim.md"
+TRIM_STEPS = Path(fleet.SCRIPTS).parent / "notes.md"
 TITLE_CHARS = 160
 LARGEST_OPEN_ITEMS_NAMED = 3
 LARGEST_ITEM_TITLE_CHARS = 80
@@ -236,8 +236,7 @@ class Notes:
 
     def standing_rules(self) -> list[str]:
         """The watcher's rules for these notes: each part over its limit, and a stray file."""
-        where = "in your notes" if self.two_files else "in your backlog"
-        rules = [f"{where}, {part} · {what_to_do}" for part, what_to_do in self.over_their_limit()]
+        rules = [f"in your notes, {part} · {what_to_do}" for part, what_to_do in self.over_their_limit()]
         return rules + ([self.stray_warning()] if self.files.stray else [])
 
     def stray_warning(self) -> str:

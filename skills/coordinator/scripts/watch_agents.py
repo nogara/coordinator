@@ -14,9 +14,12 @@ UNKNOWN_SECONDS = 300
 SETTLED = {"idle", "done", "blocked", "error"}
 REPORT_HEADINGS = (("questions for the user", "question", "questions"), ("issues filed", "issue", "issues"),
                    ("findings", "finding", "findings"))
-MARKDOWN_HEADING = re.compile(r"^#{1,6}\s+(.*?)[\s#]*$")
+MARKDOWN_HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.*?)[\s#]*$")
 TOP_LEVEL_LIST_ENTRY = re.compile(r"^(?:[-*+]|\d+[.)])\s+(.*)")
 NO_ENTRY_WORDS = {"none", "nothing", "n/a"}
+LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+CODE_FENCE = re.compile(r"^(`{3,}|~{3,})(.*)$")
+COMMENT_END = "-->"
 
 
 def ended_delegates():
@@ -42,13 +45,21 @@ def transcript_marks(agent):
         return None, None
 
 
-def report_mtime(cwd, name, cwd_is_shared):
-    """A repo delegate reports in its worktree's .scratch; a delegate with no repo reports beside its brief.
+def report_beside(brief):
+    return os.path.join(os.path.dirname(brief), "REPORT.md")
 
-    A .scratch/REPORT.md in a cwd that another watched delegate shares
-    cannot be told apart, so it is not read.
+
+def report_mtime(cwd, name, cwd_is_shared, brief=None):
+    """A delegate reports beside its brief, which its terminal's fleet.brief label names.
+
+    Without that label, or with no report there, a repo delegate's report is
+    looked for in its worktree's .scratch, and a delegate with no repo's in
+    its folder under the briefs folder. A .scratch/REPORT.md in a cwd that
+    another watched delegate shares cannot be told apart, so it is not read.
     """
-    candidates = [os.path.join(cwd, ".scratch", "REPORT.md")] if cwd and not cwd_is_shared else []
+    candidates = [report_beside(brief)] if brief else []
+    if cwd and not cwd_is_shared:
+        candidates.append(os.path.join(cwd, ".scratch", "REPORT.md"))
     candidates.append(os.path.join(fleet.BRIEFS_DIR, name, "REPORT.md"))
     for path in candidates:
         if os.path.exists(path):
@@ -56,35 +67,120 @@ def report_mtime(cwd, name, cwd_is_shared):
     return None, None
 
 
-def report_counts(path):
-    """The list entries under each of the report's fixed headings, as in "2 questions, 0 issues", or None
-    when it has none of them."""
+def indent_of(line):
+    return len(line) - len(line.lstrip())
+
+
+def read_fences(text):
+    """The lines that are not in a fenced code block or an HTML comment block, each with its index in
+    text.splitlines(), and the line that would close a block the text leaves open, or None. Blocks are matched
+    as CommonMark matches them: a code block closes at a fence of the same character, at least as long, with
+    nothing after it, a comment closes on the line that holds "-->", and either ends where the list entry that
+    holds it ends."""
+    outside, block, list_indent = [], None, 0
+    for number, line in enumerate(text.splitlines()):
+        indent = indent_of(line)
+        if block:
+            marker, holder_indent = block
+            if not (line.strip() and indent < holder_indent):
+                if marker == COMMENT_END:
+                    closes = COMMENT_END in line
+                else:
+                    closing = CODE_FENCE.match(line.strip())
+                    closes = bool(closing and indent <= holder_indent + 3 and closing.group(1).startswith(marker)
+                                  and not closing.group(2).strip())
+                if closes:
+                    block = None
+                continue
+            block = None
+        item = LIST_MARKER.match(line)
+        if item:
+            list_indent = len(item.group(0))
+        elif line.strip() and not indent:
+            list_indent = 0
+        content = line[item.end():] if item else line.lstrip()
+        holder_indent = list_indent if item or (list_indent and indent >= list_indent) else 0
+        may_open = bool(item) or indent <= holder_indent + 3
+        if may_open and content.startswith("<!--"):
+            if COMMENT_END not in content:
+                block = COMMENT_END, holder_indent
+                continue
+            if not item and content.rstrip().endswith(COMMENT_END):
+                continue
+        opening = CODE_FENCE.match(content)
+        if opening and may_open and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            block = opening.group(1), holder_indent
+            if not item:
+                continue
+        outside.append((number, line))
+    return outside, " " * block[1] + block[0] if block else None
+
+
+def lines_outside_code(text):
+    return [line for _, line in read_fences(text)[0]]
+
+
+def headings_in(numbered_lines):
+    """The level and lower-case title, without a closing colon, of each Markdown heading among the lines
+    read_fences returns, by line index. A heading inside a list entry is left out."""
+    headings, list_indent = {}, 0
+    for number, line in numbered_lines:
+        indent = indent_of(line)
+        item = LIST_MARKER.match(line)
+        if item:
+            list_indent = len(item.group(0))
+        elif line.strip() and not indent:
+            list_indent = 0
+        heading = MARKDOWN_HEADING.match(line)
+        if heading and not (list_indent and indent >= list_indent):
+            headings[number] = len(heading.group(1)), heading.group(2).strip().rstrip(":").strip().lower()
+    return headings
+
+
+def report_entries(path):
+    """The first line of each list entry under each of the report's fixed headings that it has, and under
+    their sub-headings, by the heading's title in lower case. An entry that only says there are none, such
+    as "None.", is left out. None when the report cannot be read."""
     try:
         with open(path) as report:
             text = report.read()
     except (OSError, TypeError, UnicodeDecodeError):
         return None
     titles = {title for title, _, _ in REPORT_HEADINGS}
-    counts, current, in_fence = {}, None, False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
+    entries, current, current_level, marker_entry = {}, None, 0, None
+    outside, _ = read_fences(text)
+    headings = headings_in(outside)
+    for number, line in outside:
+        if marker_entry and line.strip():
+            if indent_of(line):
+                entries[current].append(marker_entry)
+            marker_entry = None
+        if number in headings:
+            level, title = headings[number]
+            if title in titles:
+                current, current_level = title, level
+                entries.setdefault(current, [])
+            elif level <= current_level:
+                current = None
             continue
-        heading = None if in_fence else MARKDOWN_HEADING.match(line)
-        if heading:
-            title = heading.group(1).strip().rstrip(":").strip().lower()
-            current = title if title in titles else None
-            if current:
-                counts.setdefault(current, 0)
-            continue
-        entry = current and not in_fence and TOP_LEVEL_LIST_ENTRY.match(line)
-        first_word = entry and (entry.group(1).split() or [""])[0].rstrip(".,:;!").lower()
-        if entry and first_word not in NO_ENTRY_WORDS:
-            counts[current] += 1
-    if not counts:
+        entry = current and TOP_LEVEL_LIST_ENTRY.match(line)
+        if entry:
+            words = entry.group(1).strip()
+            if words.strip(" .,:;!*_").lower() in NO_ENTRY_WORDS:
+                marker_entry = words
+            else:
+                entries[current].append(words)
+    return entries
+
+
+def report_counts(path):
+    """The number of list entries under each of the report's fixed headings, as in "2 questions, 0 issues",
+    or None when it has none of them."""
+    entries = report_entries(path)
+    if not entries:
         return None
-    return ", ".join(f"{counts[title]} {one if counts[title] == 1 else many}"
-                     for title, one, many in REPORT_HEADINGS if title in counts)
+    return ", ".join(f"{len(entries[title])} {one if len(entries[title]) == 1 else many}"
+                     for title, one, many in REPORT_HEADINGS if title in entries)
 
 
 def findings_note(count):
@@ -124,8 +220,9 @@ def agent_snapshot(names, agents, seen, clock, ended=(), saved_inbox=None):
         else:
             responded, compacted = was.get("responded"), was.get("compacted")
         cwd = a["cwd"]
-        path, mtime = report_mtime(cwd, name, watched_cwds.count(cwd) > 1)
-        if status not in SETTLED and not still_running:
+        brief = a.get("brief")
+        path, mtime = report_mtime(cwd, name, watched_cwds.count(cwd) > 1, brief)
+        if status is not None and status not in SETTLED and not still_running:
             mtime = was.get("report_mtime", mtime)
         report_written_with_tasks_running = bool(still_running) and mtime != was.get("report_mtime")
         if turn_ended or "findings" not in was or report_written_with_tasks_running:
@@ -145,6 +242,7 @@ def agent_snapshot(names, agents, seen, clock, ended=(), saved_inbox=None):
             "asks": a["inbox_asks"],
             "inbox": f"{a['inbox_asks']} · {a['inbox_status']}",
             "report": path,
+            "report_beside_brief": bool(brief) and path == report_beside(brief),
             "report_mtime": mtime,
             "report_counts": counts,
             "findings": findings,
@@ -185,7 +283,8 @@ def agent_events(old, new):
             yield f"unknown {name}"
         if now["asks"] > was.get("asks", 0):
             yield f"ask {name} {now['inbox']}"
-        report_moved = bool(was.get("report")) and now["report"] != was.get("report")
+        report_moved = (bool(was.get("report")) and now["report"] != was.get("report")
+                        and not now.get("report_beside_brief"))
         if now["report_mtime"] and now["report_mtime"] != was.get("report_mtime") and not report_moved:
             counts = f" · {now['report_counts']}" if now.get("report_counts") else ""
             running = f" · {now['still_running']}" if now.get("still_running") else ""

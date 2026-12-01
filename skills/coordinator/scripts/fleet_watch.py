@@ -1,134 +1,5 @@
 #!/usr/bin/env python3
-"""Wait until something in a coordinator's fleet needs attention, then exit.
-
-  fleet_watch.py --domain DOMAIN [--agent NAME]... [--pr REPO#N]...
-                 [--state FILE] [--owner TERMINAL]
-  fleet_watch.py [--agent NAME]... [--pr REPO#N]... [--state FILE]
-                 [--owner TERMINAL]
-
-The state file defaults to <state_dir>/watch/<domain>.json, for --domain
-or else the domain of the coordinator in this terminal.
-
-Watches delegates and pull requests, prints one line per event, and exits.
-With --domain it finds them on each poll: the domain's live delegates, as
-fleet.py finds them, and the open pull requests from the signed-in GitHub
-account that the domain's backlog names, as fleet_status.py finds them. A
-delegate or PR that joins while it runs is watched from then on, with no
-line for joining. One that leaves the domain while it still runs, or a PR
-that stays open after the backlog stops naming it, is dropped with no line.
-A PR whose repo the domain no longer lists stays watched while the backlog
-still names it, until it leaves the open state.
---agent and --pr name more to watch, or, without --domain, all of them.
-An agent is named by its herdr-core terminal name or address, a PR by its
-checkout's path or owner/name, and its number. The owner is
-the terminal the watcher reports to: by default the one it runs in.
-herdr-core is polled every 5 seconds and GitHub every 90. An urgent
-event exits after a 15-second pause that gathers events that happen
-together. Other events wait until 10 minutes after the last exit.
-
-Urgent events:
-
-  ask <agent> <count> · <text>   its inbox holds more questions and tasks for the user
-  gone <agent>                   no live terminal runs it any more
-  unknown <agent>                its terminal has reported no status for 5 minutes
-                                 with the Mac awake
-  settled <agent> blocked        stopped on a dialog or a question
-  settled <agent> error          stopped on an error: read its terminal
-                                 A settled line ends with · <n> findings in
-                                 its inbox when its saved inbox holds open
-                                 findings.
-  pr <repo>#<n> merged|closed    the PR left the open state
-  pr <repo>#<n> checks failure   checks finished and failed
-  pr <repo>#<n> review changes_requested
-  pr <repo>#<n> not found        GitHub has no such PR: fix the --pr argument
-
-Other events:
-
-  settled <agent> idle|done      finished a turn. A compaction while idle is
-                                 not a turn and prints nothing.
-  report <agent> <path> · <n> questions, <n> issues, <n> findings
-                                 its REPORT.md changed and its turn ended.
-                                 The counts are the list entries under the
-                                 report's "Questions for the user", "Issues
-                                 filed" and "Findings" headings it has. Then
-                                 · <n> findings in its inbox, as for settled,
-                                 and · <what still runs> when a task it
-                                 started still runs.
-  pr <repo>#<n> checks success   checks finished and passed
-  pr <repo>#<n> review <state>   review decision changed
-  pr <repo>#<n> comments <n>     new reviews or comments from other accounts
-  due <date> · <text>            with --domain: a list entry in the backlog's
-                                 Open or Later section carries due: <date>,
-                                 and that date has come. An entry starts with -, *, +
-                                 or a number and . or ). One checked off with
-                                 [x], or under one, is skipped, and a nested
-                                 one is shown after its parent's first words.
-                                 It prints once for the date and the entry's
-                                 own first 60 characters.
-  issue <number> · <title> · <url>
-                                 with --domain: an open issue was created in
-                                 a repo the domain owns, and neither the
-                                 backlog nor an open item in the coordinator's
-                                 saved inbox names it. watch_issues.py says
-                                 how. Each issue prints once.
-
-Lines that end the watch without an event:
-
-  blind hc|backlog|<repo> · <reason>
-                                 that source failed for 15 minutes with the Mac
-                                 awake, or 60 for a GitHub network error: arm again
-  owner gone                     the owner's terminal ran no agent in two polls
-  parent gone                    the shell that started it exited: arm again
-  stopped                        you or a newer watcher stopped this one
-
-Lines that end the watch with exit status 2:
-
-  no agent <name>                no live agent has that name: fix or drop the --agent argument
-  no backlog <domain> · <why>    --domain names no readable backlog with an Open section
-  old state <file> · <what to do>
-                                 --domain alone on a state file from a watcher
-                                 older than --domain: arm once with --domain
-                                 and the last watcher's --agent and --pr
-  locked <pid>                   the watcher holding the state file's lock did not stop
-
-Lines printed after the events, when the owner is a coordinator.
-They never end the watch on their own:
-
-  ended <agent> holds <repo>#<n> · resume: <command>
-                                 an event above is for the PR of a delegate
-                                 you ended with delegate_end.py. Run the
-                                 command to give it the work.
-  rule · <text>                  a standing rule and its command: delegates
-                                 quiet for over a day, notes over a size
-                                 limit or with a stray copy, Later items that
-                                 --resume hides (at most weekly), and an update
-                                 to these skills, checked at most daily. Follow
-                                 each.
-
-A delegate ended with delegate_end.py prints no `gone` and no `no agent`.
-
-`alive` is printed every 10 minutes while nothing fires, so Claude Code
-sees output and sends no quiet-task check-in. It needs nothing.
-
-The state file keeps the last snapshot, held events, the last exit time and
-when the Later review line last printed, so a change made while the watch was not running fires once it is armed
-again. The first run with a new state file records a snapshot and waits,
-apart from `due` lines, which print once whenever their date has come.
-A delegate that comes back after `gone` starts a new snapshot. It also
-keeps what the watcher watched, and --domain starts from that list, so a
-delegate or PR from a watcher armed with --agent and --pr keeps its events.
-A delegate or PR named one way by --agent or --pr and another by --domain
-(terminal address or name, checkout path or owner/name) shares one
-snapshot, so switching between the forms neither loses nor repeats events.
-
-A watcher holds a lock on <state>.lock while it runs. Starting one stops
-the watcher holding that lock. Under Claude Code, a watcher started with a
-trailing & cannot wake the session when it exits, so it refuses to start
-and messages the owner instead.
-
-While it runs, it labels its terminal fleet.waiting.<task ID>, as
-waiting_label.py says.
-"""
+"""Wait until something in a coordinator's fleet needs attention, then exit. watch_help.py is its help."""
 import argparse
 import json
 import os
@@ -148,7 +19,7 @@ COMMAND_TIMEOUT_SECONDS = 60
 OWNER_MISSES_BEFORE_GONE = 2
 NAME_MISSES_BEFORE_UNKNOWN = 2
 URGENT = re.compile(r"^(ask|gone|unknown|owner|pr \S+ (merged|closed|checks failure|review changes_requested|not found))"
-                    r"|^settled \S+ (blocked|error)\b")
+                    r"|^settled \S+ (blocked|error|idle|done)\b")
 RULE_SECONDS = 20
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -163,7 +34,8 @@ from waiting_label import declare_waiting  # noqa: E402
 from watch_cache import (AgentCache, StateSaver, failures_carried_over, github_blind_line,  # noqa: E402
                          load_json as load, pr_poll_delay, prune_state, save_json_atomic as save)
 from watch_agents import agent_events, agent_snapshot, ended_delegates, was_ended  # noqa: E402
-from watch_issues import domain_issue_sources, issue_lines, open_issues_since  # noqa: E402
+import watch_help  # noqa: E402
+from watch_issues import domain_watch_sources, open_since, opened_lines  # noqa: E402
 from watch_domain import (adopt_earlier_pr, copy_to_same_pr, copy_to_same_terminal, domain_member_names,  # noqa: E402
                           domain_pull_requests, given_terminals, named, slug_spec, under_watch_names,
                           watched_agent_names, watched_pr_specs, written_before_domain)
@@ -272,7 +144,7 @@ def wake_time(first_event_at, first_urgent_at, last_wake_at):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(description=watch_help.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state", help="default: <state_dir>/watch/<domain>.json")
     parser.add_argument("--agent", action="append", default=[])
     parser.add_argument("--pr", action="append", default=[])
@@ -292,15 +164,15 @@ def main():
         return 2
     if args.domain:
         try:
-            notes_files.open_section(notes_files.domain_files(args.domain).notes)
+            notes_files.open_section_of(args.domain)
         except Exception as error:
-            print(f"no backlog {args.domain} · {error}", flush=True)
+            print(f"no notes {args.domain} · {error}", flush=True)
             return 2
         if not args.agent and not args.pr and written_before_domain(load(args.state) or {}, STATE_SOURCE):
             print(f"old state {args.state} · it was written before --domain, so it does not say what the last "
                   "watcher watched. Arm once with --domain and the --agent and --pr arguments the last watcher "
                   "used, then with --domain alone. Without that list, name the delegates and PRs in your "
-                  "backlog's Open section, and drop any that `no agent` reports.", flush=True)
+                  "notes' Open section, and drop any that `no agent` reports.", flush=True)
             return 2
     os.makedirs(os.path.dirname(args.state), exist_ok=True)
     lock = take_state_lock(args.state)
@@ -396,7 +268,7 @@ def main():
                                                         agents_seen, listed)
                     domain_agents -= given_terminals(args.agent, agents)
                 elif clock.awake_seconds_since(backlog_ok_at) >= BLIND_SECONDS:
-                    return end(f"blind backlog · the {args.domain} backlog could not be read for "
+                    return end(f"blind notes · the {args.domain} notes could not be read for "
                                f"{BLIND_SECONDS // 60} minutes · {backlog_failure}")
             now_agents = agent_snapshot(watched_names(), agents, agents_seen, clock, ended)
             events += agent_events(agents_seen, now_agents)
@@ -423,17 +295,17 @@ def main():
                 adopt_earlier_pr(prs_seen, spec)
             now_prs, failed = pr_snapshot(specs)
             failed = {**{slug: why for slug, why in searched.items() if why}, **failed}
-            issue_repos = []
+            owned = []
             if args.domain and last_agents is not None:
                 try:
-                    issue_repos, backlog_text, inbox_text = domain_issue_sources(args.domain, last_agents)
+                    owned, backlog_text, inbox_text = domain_watch_sources(args.domain, last_agents)
                 except Exception:
-                    issue_repos = []
+                    owned = []
                 else:
-                    lines, issues_seen, issues_failed = issue_lines(issue_repos, issues_seen, time.time(),
-                                                                    open_issues_since, backlog_text, inbox_text)
+                    lines, issues_seen, opened_failed = opened_lines(owned, issues_seen, time.time(),
+                                                                     open_since, backlog_text, inbox_text)
                     events += lines
-                    failed = {**issues_failed, **failed}
+                    failed = {**opened_failed, **failed}
             events += pr_events(prs_seen, now_prs)
             prs_seen = merged(prs_seen, now_prs)
             copy_to_same_pr(prs_seen, now_prs)
@@ -443,7 +315,7 @@ def main():
             if args.domain:
                 lines, due_fired = due_lines(args.domain, time.strftime("%Y-%m-%d"), due_fired)
                 events += lines or []
-            for repo in dict.fromkeys([spec.rsplit("#", 1)[0] for spec in specs] + list(searched) + sorted(issue_repos)):
+            for repo in dict.fromkeys([spec.rsplit("#", 1)[0] for spec in specs] + list(searched) + sorted(owned)):
                 blind = github_blind_line(repo, failed.get(repo), github_failing_since, clock, BLIND_SECONDS)
                 if blind:
                     return end(blind)

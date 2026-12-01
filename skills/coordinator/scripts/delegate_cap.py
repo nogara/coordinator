@@ -4,7 +4,7 @@ Refuse a coordinator's fourth working delegate.
 
 A coordinator runs this before starting a delegate, and sends a delegate
 new work or an answer through it with --send. It exits 0 when the step may
-go ahead and 1 when it must wait in the backlog queue.
+go ahead and 1 when it must wait, queued in the notes' Open section.
 
   delegate_cap.py                       may I start another delegate?
   delegate_cap.py --to <agent>          may I send <agent> work or an answer?
@@ -13,9 +13,9 @@ go ahead and 1 when it must wait in the backlog queue.
 
 Run it from the coordinator's terminal, or name the domain. A delegate is
 yours when its terminal carries fleet.domain=<your domain>, which
-delegate_start.py sets, or carries no such label and your backlog's Open
+delegate_start.py sets, or carries no such label and your notes' Open
 or Later section names its session id (the first 8 characters are enough). An
-unlabelled agent named in two backlogs counts toward both. A delegate is
+unlabelled agent named in two domains' notes counts toward both. A delegate is
 working when `hc ls` shows its status as "working", unless its turn ended and only
 background tasks it started still run.
 
@@ -50,7 +50,7 @@ LOG = fleet.STATE_DIR / "cap-checks.jsonl"
 
 def described(member: dict) -> str:
     agent = member["agent"]
-    placed_by = "labelled fleet.domain" if member["by_label"] else "backlog names its session"
+    placed_by = "labelled fleet.domain" if member["by_label"] else "notes name its session"
     return f"{agent.get('name') or '(unnamed)'} {agent['address']} [{member['task']}]  ({placed_by})"
 
 
@@ -125,7 +125,7 @@ def main() -> int:
     if count >= CAP:
         step = f"sending {args.to} work" if args.to else "starting a delegate"
         not_sent = " NOT SENT." if args.send is not None else ""
-        print(f"REFUSED  {coordinator}: {count} of {CAP} working;{not_sent} queue {step} in the backlog until one settles")
+        print(f"REFUSED  {coordinator}: {count} of {CAP} working;{not_sent} queue {step} in Open until one settles")
         record(dict(entry, decision="refused: cap"))
         return 1
     print(f"ALLOWED  {coordinator}: {count} of {CAP} working")

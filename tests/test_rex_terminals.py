@@ -176,6 +176,20 @@ class TestGet(RexTestCase):
         self.assertEqual(got["records"], {"r1": {"state": "working", "title": "sleep 120"}})
         self.assertEqual(fleet.still_running(got), "1 shell still running: sleep 120")
 
+    def test_get_reports_the_exit_of_a_finished_command(self):
+        self.stub([block("block:a", "a", "window:1"), block("block:b", "b", "window:2")],
+                  processes={"block:a": claude_process(), "block:b": dict(last_exit=1)})
+        self.assertIsNone(self.rex.get("block:a")["exit_code"])
+        self.assertEqual(self.rex.get("block:b")["exit_code"], 1)
+
+    def test_a_block_whose_command_exited_is_not_a_process_alive(self):
+        import live_without_status
+        self.stub([block("block:a", "a", "window:1"), block("block:b", "b", "window:2")],
+                  processes={"block:a": claude_process(), "block:b": dict(last_exit=1)})
+        self.assertTrue(live_without_status.process_alive("block:a"))
+        self.assertFalse(live_without_status.process_alive("block:b"))
+        self.assertFalse(live_without_status.process_alive("block:gone"))
+
     def test_record_without_title_uses_its_msg(self):
         self.stub([block("block:a", "a", "window:1")],
                   statuses={"block:a": {"records": [dict(id="r2", state="idle", msg="done")]}})

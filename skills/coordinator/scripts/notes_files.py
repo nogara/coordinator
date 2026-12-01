@@ -92,18 +92,31 @@ def domains_in(folder: Path = NOTES_DIR) -> list[str]:
     return sorted(found)
 
 
+def no_notes_file(domain: str, folder: Path = NOTES_DIR) -> CheckError:
+    return CheckError(f"no notes file for {domain}: {folder / (domain + NOTES_SUFFIX)}, "
+                      f"or {domain}{OLDER_NOTES_SUFFIX}, its older name")
+
+
+def open_section_of(domain: str, folder: Path = NOTES_DIR) -> str:
+    """The domain's Open section, from its notes file under either name."""
+    notes = domain_files(domain, folder).notes
+    if not notes.is_file():
+        raise no_notes_file(domain, folder)
+    return open_section(notes)
+
+
 def why_not_a_domain(domain: str, folder: Path = NOTES_DIR) -> CheckError:
     """Why the domain has no notes: its file has no ## Open section, or it has no file."""
     try:
-        open_section(domain_files(domain, folder).notes)
+        open_section_of(domain, folder)
     except CheckError as error:
         return error
-    return CheckError(f"no backlog for {domain} in {folder}")
+    return CheckError(f"no notes file for {domain} in {folder}")
 
 
 def open_section(backlog: Path) -> str:
     if not backlog.is_file():
-        raise CheckError(f"no backlog at {backlog}")
+        raise CheckError(f"no notes file at {backlog}")
     body: list[str] | None = None
     in_fence = False
     for line in backlog.read_text().splitlines():
