@@ -40,7 +40,7 @@ kind of LOST line.
 A CHECK line is something to put back unless it is finished or answered:
 
   - the session id of a delegate this domain ended with delegate_end.py
-  - a repo the backlog no longer links or names
+  - a repo the notes no longer link or name
 
 Every form also prints a CHECK line for each local path outside Done that
 no longer exists, and for a second file that the scripts do not read
@@ -227,7 +227,7 @@ def compared_with(herd: fleet.Fleet, domain: str, before: str, after: str, ledge
     for slug, number in sorted(backlog.pull_requests_named(before, open_numbers) - backlog.pull_requests_named(after, open_numbers)):
         lost.append(f"open pull request: {slug}#{number}")
     for slug in sorted(set(repos) - fleet.backlog_repos(after, herd.checkouts)):
-        check.append(f"repo the backlog no longer links or names: {slug}. When the domain owns it, name its checkout "
+        check.append(f"repo the notes no longer link or name: {slug}. When the domain owns it, name its checkout "
                      "by its path in Boundary, or the fleet scripts stop counting its pull requests")
     return lost, check
 
@@ -302,7 +302,7 @@ def main() -> int:
     try:
         files = fleet.domain_files(args.domain)
         if not files.notes.is_file():
-            raise CheckError(f"no backlog at {files.notes}")
+            raise notes_files.no_notes_file(args.domain, files.notes.parent)
         notes = backlog.Notes(files)
         if args.cut_done:
             notes = cut_done(notes)

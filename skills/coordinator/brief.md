@@ -2,9 +2,11 @@
 
 The brief is the file a delegate reads first, and the contract you verify
 its work against. Put it at `<worktree>/.scratch/BRIEF.md` for repo work,
-or at `<backlog_dir>/briefs/<agent>/BRIEF.md` when the domain has no repo.
-`delegate_start.py` makes Git ignore `.scratch/`. Start the delegate with
-one line: "Read `<path>` and do what it says."
+or at `<notes_dir>/briefs/<agent>/BRIEF.md` when the domain has no repo.
+`delegate_start.py` makes Git ignore `.scratch/`, adds any of the three
+report headings the brief lacks (to the end of its own "Report" section, or
+else by appending the Report section below), and starts the delegate with one
+line: "Read `<path>` and do what it says."
 
 Fill every heading. Quote the user where they decided something, so the
 delegate neither asks again nor widens it.
@@ -16,7 +18,7 @@ You own <what>, on branch `<branch>` in this worktree. Your coordinator is
 the session in terminal `<coordinator's address>`. The user reads your
 terminal too.
 
-Read first: <repo guides, the plan or spec, by path>.
+Read first: <repo guides, the project's decision record, the plan or spec, by path>.
 
 ## Goal
 
@@ -24,7 +26,8 @@ Read first: <repo guides, the plan or spec, by path>.
 
 ## Decided
 
-- <Decision>. The user, <date>: "<their words>".
+- <Decision for this task>. The user, <date>: "<their words>". For a decision
+  the project's record already holds, link the record under "Read first".
 - <Assumption made because asking would not change this brief.>
 - <Choice the coordinator decided, and why.>
 

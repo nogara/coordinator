@@ -16,7 +16,7 @@ every ten minutes. SETUP.md has an example of each.
 A coordinator is sent the line when all of these hold:
 
   - its domain has a live delegate, by the fleet.domain label, or an open
-    pull request from the signed-in GitHub account that its backlog names
+    pull request from the signed-in GitHub account that its notes name
   - no fleet watcher runs on the domain's default state file,
     <state_dir>/watch/<domain>.json
   - its terminal is at rest: its status is idle or done

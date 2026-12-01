@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.helpers import COORD_SCRIPTS, Sandbox, add_script_paths
 
@@ -83,12 +83,43 @@ class TestWatcherEvents(unittest.TestCase):
             report.write_text(
                 "- status: done\n- what changed: x\n\n"
                 "## Questions for the user\n\n- Ship it?\n  - nested detail\n1. Rename it?\n\n"
-                "### Issues filed:\n\n- None\n- None filed so far.\n- Nothing.\n\n"
+                "### Issues filed:\n\n- None\n- N/A\n- Nothing.\n\n"
                 "## Findings\n\n- Clock skew\n```\n- not an entry\n```\n\n## Notes\n\n- not counted\n"
             )
             self.assertEqual(watch_agents.report_counts(str(report)), "2 questions, 0 issues, 1 finding")
             report.write_text("- status: done\n- each open question: none\n")
             self.assertIsNone(watch_agents.report_counts(str(report)))
+
+    def test_report_entries_under_sub_headings_and_past_nested_fences(self):
+        def findings(text):
+            with tempfile.TemporaryDirectory() as folder:
+                report = Path(folder) / "REPORT.md"
+                report.write_text(text)
+                return watch_agents.report_entries(str(report)).get("findings")
+
+        self.assertEqual(findings("## Findings\n### Tests\n- one\n#### More\n- two\n## Notes\n- no\n"), ["one", "two"])
+        self.assertEqual(findings("## Findings\n- None of the tests cover resume.\n- Nothing\n  stops it.\n- **None.**\n"),
+                         ["None of the tests cover resume.", "Nothing"])
+        for block in ("````\n```\n````", "```\n~~~\n```", "~~~\n```\n~~~", "```\n```python\n```",
+                      "- ```\n  x\n  ```", "- step:\n\n      ```\n      x\n      ```", "- step:\n  ```\n  unclosed",
+                      "```inline``` text", "    ```"):
+            with self.subTest(block=block):
+                self.assertEqual(findings(f"{block}\n## Findings\n- one\n"), ["one"])
+        self.assertIsNone(findings("````\n```\n## Findings\n- quoted\n````\n"))
+
+    def test_a_report_beside_the_labelled_brief_is_reported_even_in_a_shared_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "d1").mkdir()
+            report = Path(folder) / "d1" / "REPORT.md"
+            agent = {"address": "t2", "name": "d1", "status": "done", "turn": 3, "cwd": folder, "session": "s-d1",
+                     "inbox_asks": 0, "inbox_status": "", "brief": str(report.with_name("BRIEF.md"))}
+            agents = [agent, dict(agent, address="t3", name="d2", brief=None)]
+            clock = fleet_watch.MacClock(None)
+            before = watch_agents.agent_snapshot(["d1", "d2"], agents, {}, clock, saved_inbox=lambda: {})
+            before["d1"]["report"] = "/an/earlier/REPORT.md"
+            report.write_text("## Findings\n- one\n")
+            after = watch_agents.agent_snapshot(["d1", "d2"], agents, before, clock, saved_inbox=lambda: {})
+        self.assertEqual(list(watch_agents.agent_events(before, after)), [f"report d1 {report} · 1 finding"])
 
     def test_snapshot_reads_findings_and_report_counts(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -131,8 +162,14 @@ class TestWatcherEvents(unittest.TestCase):
     def test_urgent_reads_only_the_status_of_a_settled_line(self):
         self.assertTrue(fleet_watch.URGENT.search("settled d1 blocked · 2 findings in its inbox"))
         self.assertTrue(fleet_watch.URGENT.search("settled d1 error"))
-        self.assertFalse(fleet_watch.URGENT.search("settled d1 done · 1 finding in its inbox"))
+        self.assertTrue(fleet_watch.URGENT.search("settled d1 done · 1 finding in its inbox"))
+        self.assertTrue(fleet_watch.URGENT.search("settled d1 idle"))
         self.assertFalse(fleet_watch.URGENT.search("issue 7 · Save fails with an error · https://x/7"))
+
+    def test_a_finished_turn_does_not_wait_out_the_gap_after_a_wake(self):
+        last_wake_at, now = 1000.0, 1001.0
+        urgent_at = now if fleet_watch.URGENT.search("settled d1 done") else None
+        self.assertEqual(fleet_watch.wake_time(now, urgent_at, last_wake_at), now + fleet_watch.GATHER_SECONDS)
 
     def test_pr_events_detects_merge_checks_and_comments(self):
         old = {"org/repo#10": {"state": "OPEN", "checks": "pending", "review": "", "comments": 1}}
@@ -182,7 +219,7 @@ class TestOwnedRepos(unittest.TestCase):
 class TestIssueLines(unittest.TestCase):
     def test_first_read_records_and_later_reads_report_each_unnamed_issue_once(self):
         now = 1_800_000_000.0
-        first, seen, failed = watch_issues.issue_lines({"org/app"}, {}, now, lambda slug, cutoff: ([], None), "", "")
+        first, seen, failed = watch_issues.opened_lines({"org/app"}, {}, now, lambda slug, cutoff: ([], None), "", "")
         self.assertEqual((first, failed), ([], {}))
 
         issues = [issue(11, "Crash on save", now - 400), issue(12, "In backlog", now - 400),
@@ -195,17 +232,17 @@ class TestIssueLines(unittest.TestCase):
 
         backlog = "- Fix: Org/App#12 is being fixed by d1.\n"
         inbox = '[{"ask": "Fix #13 now or later?", "context": "https://github.com/org/app/issues/13"}]'
-        lines, seen, failed = watch_issues.issue_lines({"org/app"}, seen, now + 90, fetch, backlog, inbox)
+        lines, seen, failed = watch_issues.opened_lines({"org/app"}, seen, now + 90, fetch, backlog, inbox)
         self.assertEqual(lines, ["issue 11 · Crash on save · https://github.com/org/app/issues/11"])
         self.assertEqual(asked, [now - watch_issues.OVERLAP_SECONDS])
 
-        lines, seen, _ = watch_issues.issue_lines({"org/app"}, seen, now + 400, fetch, backlog, inbox)
+        lines, seen, _ = watch_issues.opened_lines({"org/app"}, seen, now + 400, fetch, backlog, inbox)
         self.assertEqual(lines, ["issue 14 · Too new · https://github.com/org/app/issues/14"])
-        lines, seen, _ = watch_issues.issue_lines({"org/app"}, seen, now + 490, fetch, backlog, inbox)
+        lines, seen, _ = watch_issues.opened_lines({"org/app"}, seen, now + 490, fetch, backlog, inbox)
         self.assertEqual(lines, [])
-        lines, seen, _ = watch_issues.issue_lines({"org/app"}, seen, now + 1000, fetch, backlog, inbox)
+        lines, seen, _ = watch_issues.opened_lines({"org/app"}, seen, now + 1000, fetch, backlog, inbox)
         self.assertEqual(lines, [])
-        lines, seen, _ = watch_issues.issue_lines({"org/app"}, seen, now + 2500, fetch, backlog, inbox)
+        lines, seen, _ = watch_issues.opened_lines({"org/app"}, seen, now + 2500, fetch, backlog, inbox)
         self.assertEqual(lines, [])
 
     def test_bare_number_names_an_issue_only_when_one_repo_is_watched(self):
@@ -215,100 +252,65 @@ class TestIssueLines(unittest.TestCase):
         def fetch(slug, cutoff):
             return ([issue(5, f"Bug in {slug}", now - 600)] if slug == "org/app" else []), None
 
-        lines, _, _ = watch_issues.issue_lines(set(seen), seen, now, fetch, "- see #5\n", "")
+        lines, _, _ = watch_issues.opened_lines(set(seen), seen, now, fetch, "- see #5\n", "")
         self.assertEqual(lines, ["issue 5 · Bug in org/app · https://github.com/org/app/issues/5"])
-        lines, _, _ = watch_issues.issue_lines({"org/app"}, seen, now, fetch, "- see #5\n", "")
+        lines, _, _ = watch_issues.opened_lines({"org/app"}, seen, now, fetch, "- see #5\n", "")
         self.assertEqual(lines, [])
 
     def test_failed_read_keeps_the_record_and_reports_why(self):
         record = {"org/app": {"read_at": 100.0, "numbers": {"3": 50.0}}}
-        lines, seen, failed = watch_issues.issue_lines({"org/app"}, record, 200.0,
+        lines, seen, failed = watch_issues.opened_lines({"org/app"}, record, 200.0,
                                                        lambda slug, cutoff: (None, "gh exit 1: boom"), "", "")
         self.assertEqual((lines, seen, failed), ([], record, {"org/app": "gh exit 1: boom"}))
 
         def unexpected_answer(slug, cutoff):
             return [{"number": 4, "title": "t", "url": "u", "createdAt": None}], None
 
-        lines, seen, failed = watch_issues.issue_lines({"org/app"}, record, 200.0, unexpected_answer, "", "")
+        lines, seen, failed = watch_issues.opened_lines({"org/app"}, record, 200.0, unexpected_answer, "", "")
         self.assertEqual((lines, seen), ([], record))
-        self.assertIn("issue read failed", failed["org/app"])
+        self.assertIn("new issue and PR read failed", failed["org/app"])
 
 
-class TestRuleLinesAndDueDates(unittest.TestCase):
-    def setUp(self):
-        self.sb = Sandbox()
-        self.sb.write_stub("hc", "echo '{\"terminals\": []}'\n")
+def pull_request(number, created, login):
+    return dict(issue(number, f"Change {number}", created), author={"login": login},
+                url=f"https://github.com/org/app/pull/{number}")
 
-    def tearDown(self):
-        self.sb.cleanup()
 
-    def rule_lines(self) -> list[str]:
-        res = self.sb.run_python("import fleet_watch; print('\\n'.join(fleet_watch.rule_lines('demo')))")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        return [line for line in res.stdout.splitlines() if line]
+class TestNewPullRequestLines(unittest.TestCase):
+    def test_reports_other_accounts_unnamed_pull_requests_once_after_the_grace_period(self):
+        now = 1_800_000_000.0
+        pulls = [pull_request(26, now - 30, "guest"), pull_request(25, now - 400, "me"),
+                 pull_request(24, now - 400, "guest"), pull_request(23, now - 400, "guest"),
+                 pull_request(22, now - 400, "guest"), pull_request(21, now - 400, "guest")]
+        calls = []
 
-    def test_done_over_its_limit_names_the_cut_and_notes_over_theirs_name_the_largest_items(self):
-        done = "".join(f"- 2026-11-0{i % 9 + 1} Item {i} " + "x" * 200 + "\n" for i in range(120))
-        self.sb.write_backlog("demo", f"# demo\n\n## Boundary\nOwns.\n\n## Open\n- One.\n\n## Done\n{done}")
-        lines = self.rule_lines()
-        self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^rule · in your backlog, Done is \d+\.\d KB, limit 20 · Run \S+/backlog_check.py demo --cut-done")
-        (self.sb.backlog_dir / "demo-backlog.md").unlink()
-        self.sb.write_notes("demo", "# demo\n\n## Open\n- **Big.** " + "y" * 21_000 + "\n- Small.\n", "## Later\n\n## Done\n")
-        lines = self.rule_lines()
-        self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r'^rule · in your notes, the notes file is 21\.\d KB, limit 20 · Its largest Open items: "Big\. y+…" 21\.\d KB; "Small\." ')
+        def gh(*command):
+            calls.append(command[2])
+            if command[2] == "user":
+                return {"login": "me"}, None
+            last_page = {"hasNextPage": False, "endCursor": None}
+            return {"data": {"repository": {"issues": {"pageInfo": last_page, "nodes": []},
+                                            "pullRequests": {"pageInfo": last_page, "nodes": pulls}}}}, None
 
-    def test_later_items_that_resume_hides_get_one_rule_line_a_week_with_the_count_resume_gives(self):
-        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n" for i in range(30))
-        self.sb.write_notes("demo", "# demo\n\n## Open\n", f"## Later\n\n{later}\n## Done\n")
-        res = self.sb.run_python(
-            "import json, fleet_watch, resume\n"
-            "seen = {}\n"
-            "first = fleet_watch.rule_lines('demo', seen)\n"
-            "again = fleet_watch.rule_lines('demo', seen)\n"
-            "seen['demo'] -= 7 * 24 * 3600\n"
-            "later = fleet_watch.rule_lines('demo', seen)\n"
-            "print(json.dumps([first, again, later, resume.resume_text('demo', 'status')]))")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        first, again, later, resumed = json.loads(res.stdout)
-        hidden = re.search(r"The (\d+) oldest of its 30 items are not shown here", resumed)
-        self.assertIsNotNone(hidden, resumed)
-        self.assertEqual(len(first), 1)
-        self.assertRegex(first[0], rf"^rule · in your notes, --resume hides the oldest {hidden.group(1)} of 30 Later items · ")
-        self.assertEqual(again, [])
-        self.assertEqual(len(later), 1)
+        backlog = "- https://github.com/org/app/pull/22 and org/app#23 are followed.\n"
+        inbox = '[{"ask": "Review #24?"}]'
 
-    def test_no_later_rule_line_when_nothing_is_hidden_or_the_notes_are_in_one_piece(self):
-        self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n- One.\n- Two.\n\n## Done\n")
-        self.assertEqual(self.rule_lines(), [])
-        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n" for i in range(30))
-        (self.sb.backlog_dir / "demo-notes.md").write_text("# demo\n\n## Open\n\n## Done\n")
-        (self.sb.backlog_dir / "demo-later.md").write_text(f"## Later\n\n{later}\n")
-        self.assertEqual(self.rule_lines(), [])
+        def poll(seen, at):
+            return watch_issues.opened_lines({"org/app"}, seen, at, watch_issues.open_since, backlog, inbox)
 
-    def test_a_large_later_gets_no_size_rule(self):
-        later = "".join(f"- **Parked {i:03d}** " + "w" * 400 + "\n" for i in range(120))
-        self.sb.write_notes("demo", "# demo\n\n## Open\n", f"## Later\n\n{later}\n## Done\n")
-        lines = self.rule_lines()
-        self.assertEqual(len(lines), 1)
-        self.assertNotIn("limit", lines[0])
-
-    def test_a_separate_file_under_the_older_name_gets_a_rule_line(self):
-        self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n## Done\n")
-        self.sb.write_backlog("demo", "# demo\n\n## Open\n- Stray edit.\n\n## Done\n")
-        lines = self.rule_lines()
-        self.assertEqual(len(lines), 1)
-        self.assertIn("demo-backlog.md is a separate file from", lines[0])
-
-    def test_due_dates_in_later_fire_and_open_keys_do_not_change(self):
-        self.sb.write_notes("demo", "# demo\n\n## Open\n- Check metrics due: 2026-11-18\n",
-                            "## Later\n\n- Re-measure ranking due: 2026-11-20\n- Not yet due: 2026-12-30\n\n## Done\n- 11-15 x due: 2026-11-01\n")
-        res = self.sb.run_python("import due_steps; lines, come = due_steps.due_lines('demo', '2026-11-22', []); print(lines); print(come)")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(res.stdout.splitlines()[0],
-                         "['due 2026-11-18 · Check metrics due: 2026-11-18', 'due 2026-11-20 · Re-measure ranking due: 2026-11-20']")
-        self.assertIn("'2026-11-18 Check metrics due: 2026-11-18'", res.stdout.splitlines()[1])
+        watch_issues.signed_in_login.cache_clear()
+        self.addCleanup(watch_issues.signed_in_login.cache_clear)
+        with mock.patch.object(watch_issues, "run_json", gh):
+            first, seen, failed = poll({}, now - 90)
+            self.assertEqual((first, failed, calls), ([], {}, []))
+            lines, seen, failed = poll(seen, now)
+            self.assertEqual(failed, {})
+            self.assertEqual(lines, ["pr org/app#21 opened by guest · Change 21 · https://github.com/org/app/pull/21"])
+            self.assertFalse(fleet_watch.URGENT.search(lines[0]))
+            lines, seen, _ = poll(seen, now + 400)
+            self.assertEqual(lines, ["pr org/app#26 opened by guest · Change 26 · https://github.com/org/app/pull/26"])
+            self.assertEqual(poll(seen, now + 490)[0], [])
+        self.assertEqual(calls.count("user"), 1)
 
 
 class TestWatcherCheckCLI(unittest.TestCase):

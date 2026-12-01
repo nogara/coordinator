@@ -32,6 +32,7 @@ DEFAULTS = {
     "check_for_updates": True,
     "herdr_machine": None,
     "runtime": "hc",
+    "fast_forward_main_checkouts": False,
 }
 RUNTIMES = ("hc", "rex")
 TYPES_OF_UNSET_DEFAULTS = {"notes_limit_kb": int, "done_limit_kb": int}

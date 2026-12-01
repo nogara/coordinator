@@ -8,7 +8,7 @@ End a delegate that has gone quiet, and resume it when something arrives.
 
 Run it from the coordinator's terminal. Ending stops the delegate's Claude
 Code process and removes its herdr-core terminal, which closes its tab. Its
-worktree, branch, backlog line and transcript stay, and so do the questions,
+worktree, branch, item in the notes and transcript stay, and so do the questions,
 tasks and findings in its inbox. fleet_status.py keeps listing it, as ended. The record in
 <state_dir>/ended/, named by its session id, holds what resuming
 needs, with the text its terminal showed.
@@ -21,9 +21,18 @@ that is not yours. It also refuses:
 
   quiet under a day, or no model response found in its transcript
                            pass --now to end it anyway
-  items in its inbox       questions, tasks and open findings. Relay each to the
-                           user in your own inbox, or close the ones already
-                           settled, then pass --relayed
+  items in its inbox       questions, tasks and open findings
+  findings in its report   list entries under "## Findings" in its REPORT.md,
+                           the file the fleet watcher reads, or a REPORT.md
+                           that cannot be read
+  no way to tell which     it shares its folder with another delegate, has no
+  report is its own        fleet.brief label and has no report under the
+                           briefs folder
+                           The refusal lists all of these. Relay each question,
+                           task and finding to the user in your own inbox,
+                           leave a note for the owner of one outside your
+                           domain, or close the ones already settled, then
+                           pass --relayed
 
 Resuming starts the same session in a new terminal and tab with the same
 name and tab label, in the delegate's folder, with the delegate flags. It
@@ -45,8 +54,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 import fleet  # noqa: E402
+import live_without_status  # noqa: E402
 import inbox_state  # noqa: E402
 import terminals  # noqa: E402
+import watch_agents  # noqa: E402
+import watch_domain  # noqa: E402
 from background_tasks import is_working  # noqa: E402
 from fleet import CheckError, age, run  # noqa: E402
 
@@ -61,6 +73,34 @@ def quiet_since(agent: dict, now: dt.datetime) -> dt.datetime | None:
     return fleet.last_response(fleet.session_of(agent), now)
 
 
+def counted(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def report_holds(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> tuple[str, list[str]]:
+    """What the delegate's REPORT.md, found as the fleet watcher finds it, holds back from ending it: a few
+    words for --list-idle and the refusal's lines. Both are empty when there is nothing to relay."""
+    cwds = [member["agent"]["cwd"] for member in herd.members_of(domain)]
+    cwd, brief = agent["cwd"], agent.get("brief")
+    cwd_is_shared = cwds.count(cwd) > 1
+    path, _ = watch_agents.report_mtime(cwd, watch_domain.watch_name(agent), cwd_is_shared, brief)
+    if path is None:
+        if brief or not cwd_is_shared:
+            return "", []
+        return "its report cannot be identified", [
+            f"cannot tell which REPORT.md is {name}'s: it shares {cwd} with another delegate, its terminal has "
+            "no fleet.brief label, and it has none under the briefs folder. Read the reports there"]
+    entries = watch_agents.report_entries(path)
+    if entries is None:
+        return "its report cannot be read", [f"{name}'s report cannot be read, so its findings are unknown: {path}"]
+    findings = entries.get("findings", [])
+    if not findings:
+        return "", []
+    summary = f"its report lists {counted(len(findings), 'finding')}"
+    return summary, [f"{name}'s report lists {counted(len(findings), 'finding')}, in {path}:",
+                     *(f"  finding: {finding}" for finding in findings)]
+
+
 def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
     if domain in fleet.DOMAINS_KEPT_RUNNING:
         print(f"{domain} is in keep_running, so its delegates are not ended.")
@@ -73,17 +113,36 @@ def list_idle(herd: fleet.Fleet, domain: str, now: dt.datetime) -> int:
         since = quiet_since(agent, now)
         if since is None or now - since < fleet.IDLE_BEFORE_ENDING:
             continue
-        rows.append((since, agent.get("name") or agent["address"], member["task"], len(inbox_state.inbox_items(agent))))
+        items = len(inbox_state.inbox_items(agent))
+        name = agent.get("name") or agent["address"]
+        report_summary = report_holds(herd, domain, agent, name)[0]
+        held = [f"its inbox holds {counted(items, 'item')}"] if items else []
+        held += [report_summary] if report_summary else []
+        rows.append((since, name, member["task"], " and ".join(held)))
     if not rows:
         print("No delegate of yours has been quiet for a day.")
         return 0
     print(f"Quiet for a day or more: {len(rows)} of your delegates. End each with:")
-    for since, name, task, items in sorted(rows):
-        relay = f"   its inbox holds {items} item{'s' if items > 1 else ''}: relay them first, then add --relayed" if items else ""
+    for since, name, task, held in sorted(rows):
+        relay = f"   {held}: relay first, then add --relayed" if held else ""
         print(f"  {THIS_SCRIPT} {name}   # [{task}] quiet {age(since, now)}{relay}")
-    print("Each keeps its worktree, branch and backlog line. Resume one with --resume <agent> "
+    print("Each keeps its worktree, branch and item in the notes. Resume one with --resume <agent> "
           "when a review, an answer or a check result arrives for it.")
     return 0
+
+
+def refuse_unrelayed(herd: fleet.Fleet, domain: str, agent: dict, name: str) -> None:
+    """Refuse while the delegate's inbox or report holds something to relay, listing all of it at once."""
+    held = []
+    items = inbox_state.inbox_items(agent)
+    if items:
+        held += [f"{name}'s inbox holds {counted(len(items), 'item')}:", *(f"  {item}" for item in items)]
+    held += report_holds(herd, domain, agent, name)[1]
+    if held:
+        listed = "\n".join(held)
+        raise Refused(f"{listed}\nRelay each question, task and finding to the user in your own inbox, leave a note "
+                      "for the owner of a finding outside your domain, or close the ones already settled, then "
+                      "pass --relayed")
 
 
 def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: bool, end_now: bool) -> int:
@@ -106,12 +165,8 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
                       "pass --now to end it anyway")
     if since is not None and now - since < fleet.IDLE_BEFORE_ENDING and not end_now:
         raise Refused(f"{name} responded {age(since, now)} ago, under a day; pass --now to end it anyway")
-    items = inbox_state.inbox_items(agent)
-    if items and not relayed:
-        listed = "\n".join(f"  {item}" for item in items)
-        raise Refused(f"{name}'s inbox holds {len(items)} item{'s' if len(items) > 1 else ''}:\n{listed}\n"
-                      "Relay each question, task and finding to the user in your own inbox, or close the ones "
-                      "already settled, then pass --relayed")
+    if not relayed:
+        refuse_unrelayed(herd, domain, agent, name)
 
     slug, branch, _, _ = fleet.repo_of(agent["cwd"], herd.checkouts)
     terminal_text = terminals.current().read(agent["address"], 80, timeout=fleet.COMMAND_TIMEOUT_SECONDS)
@@ -120,7 +175,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
     tab_label = agent["tab_label"] or f"{domain} [{task}]"
     record = dict(
         name=name, task=task, domain=domain, tab_label=tab_label, session=fleet.session_of(agent),
-        program=agent["program"], model=terminal_labels.get("fleet.model"),
+        program=agent["program"], brief=agent.get("brief"), model=terminal_labels.get("fleet.model"),
         effort=terminal_labels.get("fleet.effort"),
         cwd=agent["cwd"], repo=slug, branch=branch, ended_at=now.isoformat(),
         quiet_since=since.isoformat() if since else None, terminal_text=terminal_text,
@@ -139,7 +194,7 @@ def end(herd: fleet.Fleet, domain: str, target: str, now: dt.datetime, relayed: 
             raise CheckError(f"{name} still runs, so it was not ended: {error}")
         print(f"{name}'s session ended, but its terminal record stayed: {error}")
     stopped = f" Its leftover tasks stopped with it ({agent['still_running']})." if agent.get("still_running") else ""
-    print(f"ended {name}.{stopped} Its worktree, branch and backlog line stay. Resume it with:\n"
+    print(f"ended {name}.{stopped} Its worktree, branch and item in the notes stay. Resume it with:\n"
           f"  {THIS_SCRIPT} --resume {name}")
     return 0
 
@@ -186,17 +241,21 @@ def resume(herd: fleet.Fleet, domain: str, name: str) -> int:
         labels["fleet.model"] = saved_model
     if saved_effort:
         labels["fleet.effort"] = saved_effort
+    if record.get("brief"):
+        labels["fleet.brief"] = record["brief"]
     terminal = fleet.launch(
         name=name, cwd=record["cwd"], tab_label=tab_label, space=coordinator["space"],
         labels=labels,
         program=config.with_delegate_env(program), parent=coordinator["address"],
     )
-    if not terminal["running"]:
+    if not (terminal["running"] or live_without_status.process_alive(terminal["address"])):
         raise CheckError(f"no agent showed in terminal {terminal['address']} within {fleet.SECONDS_TO_WAIT_FOR_AGENT} "
                          f"seconds, so the ended record stays. It shows:\n{fleet.terminal_text(terminal['address'])}\n"
                          f"Remove a finished terminal with {terminals.current().remove_command(terminal['address'])} "
                          "before trying again")
     path.unlink()
+    if not terminal["running"]:
+        print(live_without_status.note(terminal["address"]))
     print(f"resumed {name} as terminal {terminal['address']}, tab \"{tab_label}\". Send it the work with:\n"
           f"  {fleet.SCRIPTS}/delegate_cap.py --to {name} --send \"<what arrived>\"")
     for line in (fleet.tab_rename_hint(terminal, tab_label), fleet.app_address_note(terminal["address"])):
@@ -211,7 +270,7 @@ def main() -> int:
     parser.add_argument("--list-idle", action="store_true", help="list your delegates quiet for a day or more")
     parser.add_argument("--resume", action="store_true", help="resume the ended delegate")
     parser.add_argument("--relayed", action="store_true",
-                        help="its inbox's questions, tasks and findings are relayed or settled")
+                        help="its inbox's questions, tasks and findings, and its report's findings, are relayed or settled")
     parser.add_argument("--now", action="store_true", help="end it though it responded within the last day")
     args = parser.parse_args()
     if not args.list_idle and not args.agent:

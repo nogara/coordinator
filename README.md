@@ -16,10 +16,13 @@ agent in a terminal that stays alive and shows them all in one app.
 ## How it works
 
 - The coordinator is a Claude Code session you start with
-  `/coordinator <domain or project>`. It owns one domain and keeps its state in a
-  Markdown **backlog** file: what the domain covers, what you approved for
-  good, what is open, and what is done. The backlog is what survives a
-  restart.
+  `/coordinator <domain or project>`. It owns one domain and keeps its state in
+  two Markdown files, its **notes**. The notes file says what the domain
+  covers, what you approved for good and what is in flight, and the
+  coordinator reads it whole at every start. A second file holds parked
+  ideas and finished work. Project decisions, plans and reports stay in the
+  project's own documents, and the notes link them. The notes are what
+  survive a restart.
 - Delegates are the sessions it starts, one per task. Each gets a Git
   worktree, a brief that says what done looks like and where to stop, and a
   tab in the Herdr app listed under the coordinator. A delegate writes a
@@ -27,10 +30,10 @@ agent in a terminal that stays alive and shows them all in one app.
 - The watcher, `fleet_watch.py`, runs in the background and wakes the
   coordinator when a delegate finishes, asks something or gets stuck. It
   also wakes it when a pull request is merged, fails its checks or gets a
-  review, and when someone opens an issue in one of the domain's repos
-  that neither the backlog nor the coordinator's inbox names. Its line for
-  a finished delegate counts the questions, filed issues and findings in
-  the delegate's report.
+  review, and when an issue, or someone else's pull request, opens in one
+  of the domain's repos and neither the notes nor the coordinator's
+  inbox names it. Its line for a finished delegate counts the questions,
+  filed issues and findings in the delegate's report.
 - The cap check keeps at most three delegates working at once.
 - Quiet delegates are ended after a day without a response, and resumed
   with the same session when something arrives for them.
@@ -136,19 +139,20 @@ defaults. `COORDINATOR_CONFIG` can name another file.
 
 | Key | What it sets | Default |
 |---|---|---|
-| `notes_dir` | the folder for each domain's notes; briefs for domains without a repo go in its `briefs/`. `backlog_dir` is its older name | `~/.config/coordinator/backlogs` |
+| `notes_dir` | the folder for each domain's notes, `<domain>-notes.md` and `<domain>-later.md`; briefs for domains without a repo go in its `briefs/`. `backlog_dir` is its older name | `~/.config/coordinator/backlogs` |
 | `state_dir` | ended delegates, the cap check's log and the watcher's state | `~/.local/state/coordinator` |
 | `keep_running` | domains whose delegates are never ended for being quiet | none |
 | `delegate_claude_args` | extra Claude Code arguments for every delegate, such as `["--autocompact", "300000"]` | none |
 | `delegate_env` | environment variables set for every delegate | `{}` |
 | `inbox_store` | the inbox's saved state, needed only when more than one exists | found on its own |
-| `notes_limit_kb` | most kilobytes the coordinator reads at each start: everything outside Done in a notes file in one piece, or the whole notes file when Later and Done are in a second file. 40 KB is about 10,000 tokens. Leave it unset to give each shape its own default; a value you set applies to both. `backlog_limit_kb` is its older name | 40 in one piece, 20 in two files |
-| `done_limit_kb` | most kilobytes of the Done section. Leave it unset to give each shape its own default; a value you set applies to both | 20 in one piece, 100 in two files |
-| `trim_by_delegate_over_kb` | above this many kilobytes outside Done, about 37,000 tokens at 150, the coordinator has a delegate trim the backlog instead of reading it whole | 150 |
-| `user_names` | regular expressions for your name, so the backlog check also finds your words quoted after it, as in `Sam said "..."` | none |
-| `open_ask_patterns` | regular expressions, matched ignoring case, for other ways your backlogs mark an open ask | none |
+| `notes_limit_kb` | most kilobytes the coordinator reads at each start: the whole notes file, or everything outside Done in an older notes file that still holds Later and Done. At 20, `fleet_status.py --resume` usually prints the notes and the fleet's status in under 30,000 characters, the size at which a tool result can lose its middle, and warns when it does not. Leave it unset to give each shape its own default; a value you set applies to both. `backlog_limit_kb` is its older name | 20, or 40 for a file in one piece |
+| `done_limit_kb` | most kilobytes of the Done section. Leave it unset to give each shape its own default; a value you set applies to both | 100, or 20 for a file in one piece |
+| `trim_by_delegate_over_kb` | above this many kilobytes read at each start, about 37,000 tokens at 150, the coordinator has a delegate trim the notes instead of reading them whole | 150 |
+| `user_names` | regular expressions for your name, so `backlog_check.py` also finds your words quoted after it, as in `Sam said "..."` | none |
+| `open_ask_patterns` | regular expressions, matched ignoring case, for other ways your notes mark an open ask | none |
 | `check_for_updates` | whether the fleet watcher checks, at its first wake-up each day, that the clone is up to date with its upstream | `true` |
 | `herdr_machine` | the name the Herdr app shows for this machine, when the app runs on another one and reaches this machine's herdr-core, such as `devvm-fis`; the tab rename and `agent.focus` commands a delegate start or resume prints then use `devvm-fis/tb...` and `devvm-fis/<address>` | unset |
+| `fast_forward_main_checkouts` | whether the fleet sweep's report fetches each main checkout's remote and fast-forwards the checkout when it is on the default branch, has no tracked changes and has no local commits. It never stashes, resets or switches branches | `false` |
 
 Put `notes_dir` inside a Git repo if you want the coordinator to commit
 each change to the notes.
@@ -158,7 +162,7 @@ each change to the notes.
 1. Open the Herdr app and a terminal tab in it.
 2. Start Claude Code in the repo you want coordinated, and run
    `/coordinator <domain>`, for example `/coordinator web-app`.
-3. The coordinator asks what the domain covers, creates its backlog, and
+3. The coordinator asks what the domain covers, creates its notes, and
    reports what it found.
 4. Send it a request. For anything bigger than a few files it starts a
    delegate in a new tab and tells you the tab's name.
@@ -183,8 +187,8 @@ Each script's `--help` covers it in full.
 | `delegate_start.py` | starts a delegate, or resumes one whose terminal is gone |
 | `delegate_cap.py` | allows or refuses a new delegate, and sends a message to one when allowed |
 | `fleet_watch.py` | waits until something in the fleet needs the coordinator |
-| `fleet_status.py` | prints the fleet's state, grouped by who acts next; with `--resume`, also the backlog sections to read again and whether the watcher runs |
-| `backlog_check.py` | prints a backlog's size, and lists what a trim dropped that it must put back |
+| `fleet_status.py` | prints the fleet's state, grouped by who acts next; with `--resume`, also the notes to read again and whether the watcher runs |
+| `backlog_check.py` | prints the size of a domain's notes and the local paths in them that no longer exist, lists what a trim dropped that it must put back, and cuts Done |
 | `delegate_end.py` | ends a quiet delegate, and resumes it later |
 | `coordinator_restart.py` | starts, restarts and stops coordinators |
 | `watcher_check.py` | run by a scheduler, tells each coordinator with work and no fleet watcher to arm one; SETUP.md has examples |

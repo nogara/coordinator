@@ -20,6 +20,23 @@ def add_script_paths() -> None:
             sys.path.insert(0, p)
 
 
+def make_terminal(addr: str, name: str | None, domain: str, status: str, role: str | None = None, space: str = "sp1") -> dict:
+    labels = {"fleet.domain": domain, "herdr.space": space}
+    if role:
+        labels["fleet.role"] = role
+    else:
+        labels["fleet.task"] = name or addr
+    return {
+        "address": addr,
+        "name": name,
+        "cwd": "/tmp",
+        "labels": labels,
+        "status": {"state": status, "app": "claude-code"},
+        "foreground": {"pid": 1000, "argv": ["claude"]},
+        "turn": 1,
+    }
+
+
 class Sandbox:
     """Isolated temp workspace with config.json, backlog_dir, state_dir, and stub PATH."""
 

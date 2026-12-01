@@ -144,7 +144,7 @@ def collect(args: argparse.Namespace) -> dict:
         still_running = agent.get("still_running") or ""
         add_delegate(
             agent, task, "idle" if still_running else agent["status"] or "unknown", fleet.session_of(agent),
-            placed_by="its fleet.domain label" if member["by_label"] else "backlog names its session",
+            placed_by="its fleet.domain label" if member["by_label"] else "notes name its session",
             in_backlog=member["by_backlog"], still_running=still_running,
         )
         asks += asks_of(agent, f"[{task}]")
@@ -216,7 +216,7 @@ def render(state: dict) -> str:
     for item in state["backlog_only"]:
         holder = f"held by another domain's delegate: {item['held_by']}" if item["held_by"] else "no live delegate"
         if item["also_named_by"] and not item["held_by"]:
-            holder += f", also in the {' and '.join(item['also_named_by'])} backlog"
+            holder += f", also in the {' and '.join(item['also_named_by'])} notes"
         by_number[(item["repo"], item["pr"]["number"])] = (item["pr"], [holder])
     rows = [(repo, pr, holders) for (repo, _), (pr, holders) in by_number.items()]
     without_pr = [d for d in delegates if not (d["pr"] and d["pr"]["state"] == "OPEN")]
@@ -284,14 +284,14 @@ def render(state: dict) -> str:
 
     missing = [d for d in delegates if not d["in_backlog"]]
     if missing:
-        out += ["", f"Delegates the backlog's Open section does not name ({len(missing)}): "
+        out += ["", f"Delegates the notes' Open section does not name ({len(missing)}): "
                 + ", ".join(f"[{d['task']}] {d['session']}" for d in missing)]
     if state["unnamed"]:
         by_repo: dict[str, list[int]] = {}
         for item in state["unnamed"]:
             by_repo.setdefault(item["repo"], []).append(item["pr"]["number"])
         for repo, numbers in by_repo.items():
-            out += ["", f"Open pull requests in {repo} that no backlog names ({len(numbers)}): "
+            out += ["", f"Open pull requests in {repo} that no notes name ({len(numbers)}): "
                     + " ".join(f"#{n}" for n in sorted(numbers))]
     return "\n".join(out)
 
@@ -324,7 +324,7 @@ def main() -> int:
                         help='read saved pull requests for the repo of that name: {"prs": [...]}')
     parser.add_argument("--inbox-store", metavar="FILE", help="read a saved copy of the inbox mod's state")
     parser.add_argument("--resume", action="store_true",
-                        help="first print the backlog sections a coordinator reads after compaction or a restart")
+                        help="first print the notes a coordinator reads after compaction or a restart")
     parser.add_argument("--at", metavar="TIME", help="ISO time to measure ages from; default: now")
     args = parser.parse_args()
 

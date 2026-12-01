@@ -56,7 +56,7 @@ class TestTwoFileNotes(unittest.TestCase):
         self.assertNotIn("Later", out)
 
     def test_a_second_file_beside_a_notes_file_with_done_leaves_it_in_one_piece(self):
-        self.sb.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Open\n- " + "y" * 30_000 + "\n\n## Done\n- 11-15 Old.\n")
+        self.sb.write_backlog("demo", "# demo\n\n## Boundary\nOwns.\n\n## Open\n- " + "y" * 25_000 + "\n\n## Done\n- 11-15 Old.\n")
         (self.sb.backlog_dir / "demo-later.md").write_text("## Later\n\n- From another domain.\n")
         res = self.check()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -94,11 +94,16 @@ class TestTwoFileNotes(unittest.TestCase):
         self.assertNotIn('"Item 5.', first)
         self.assertIn("- **Item 1.** zzz", out)
 
-    def test_two_files_resume_warns_first_when_its_output_passes_30000_characters(self):
+    def test_resume_warns_first_when_its_output_passes_30000_characters_in_either_shape(self):
         Path(self.sb.config_path).write_text(json.dumps(dict(json.loads(self.sb.config_path.read_text()), notes_limit_kb=40)))
         self.sb.write_notes("demo", notes_file("- " + "q" * 31_000 + "\n"), later_file())
         out = self.resume()
         self.assertTrue(out.startswith("WARNING  this output is"), out[:100])
+        (self.sb.backlog_dir / "demo-later.md").unlink()
+        self.sb.write_notes("demo", notes_file("- " + "q" * 31_000 + "\n", "\n## Done\n- 11-15 Shipped.\n"))
+        out = self.resume()
+        self.assertTrue(out.startswith("WARNING  this output is"), out[:100])
+        self.assertIn("q" * 1000, out)
 
     def test_two_files_check_prints_both_files_against_their_own_limits(self):
         self.sb.write_notes("demo", notes_file(), later_file(done=done_lines(230)))
@@ -240,6 +245,83 @@ class TestTwoFileNotes(unittest.TestCase):
         older.write_text("# demo\n\n## Open\n- An edit that missed the notes file.\n")
         self.assertIn(f"CHECK  {older} is a separate file from {notes}", self.check().stdout)
         self.assertTrue(self.resume().startswith(f"{older} is a separate file"))
+
+
+class TestRuleLinesAndDueDates(unittest.TestCase):
+    def setUp(self):
+        self.sb = Sandbox()
+        self.sb.write_stub("hc", "echo '{\"terminals\": []}'\n")
+
+    def tearDown(self):
+        self.sb.cleanup()
+
+    def rule_lines(self) -> list[str]:
+        res = self.sb.run_python("import fleet_watch; print('\\n'.join(fleet_watch.rule_lines('demo')))")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return [line for line in res.stdout.splitlines() if line]
+
+    def test_done_over_its_limit_names_the_cut_and_notes_over_theirs_name_the_largest_items(self):
+        done = "".join(f"- 2026-11-0{i % 9 + 1} Item {i} " + "x" * 200 + "\n" for i in range(120))
+        self.sb.write_backlog("demo", f"# demo\n\n## Boundary\nOwns.\n\n## Open\n- One.\n\n## Done\n{done}")
+        lines = self.rule_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r"^rule · in your notes, Done is \d+\.\d KB, limit 20 · Run \S+/backlog_check.py demo --cut-done")
+        (self.sb.backlog_dir / "demo-backlog.md").unlink()
+        self.sb.write_notes("demo", "# demo\n\n## Open\n- **Big.** " + "y" * 21_000 + "\n- Small.\n", "## Later\n\n## Done\n")
+        lines = self.rule_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r'^rule · in your notes, the notes file is 21\.\d KB, limit 20 · Its largest Open items: "Big\. y+…" 21\.\d KB; "Small\." ')
+
+    def test_later_items_that_resume_hides_get_one_rule_line_a_week_with_the_count_resume_gives(self):
+        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n" for i in range(30))
+        self.sb.write_notes("demo", "# demo\n\n## Open\n", f"## Later\n\n{later}\n## Done\n")
+        res = self.sb.run_python(
+            "import json, fleet_watch, resume\n"
+            "seen = {}\n"
+            "first = fleet_watch.rule_lines('demo', seen)\n"
+            "again = fleet_watch.rule_lines('demo', seen)\n"
+            "seen['demo'] -= 7 * 24 * 3600\n"
+            "later = fleet_watch.rule_lines('demo', seen)\n"
+            "print(json.dumps([first, again, later, resume.resume_text('demo', 'status')]))")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        first, again, later, resumed = json.loads(res.stdout)
+        hidden = re.search(r"The (\d+) oldest of its 30 items are not shown here", resumed)
+        self.assertIsNotNone(hidden, resumed)
+        self.assertEqual(len(first), 1)
+        self.assertRegex(first[0], rf"^rule · in your notes, --resume hides the oldest {hidden.group(1)} of 30 Later items · ")
+        self.assertEqual(again, [])
+        self.assertEqual(len(later), 1)
+
+    def test_no_later_rule_line_when_nothing_is_hidden_or_the_notes_are_in_one_piece(self):
+        self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n- One.\n- Two.\n\n## Done\n")
+        self.assertEqual(self.rule_lines(), [])
+        later = "".join(f"- **Parked {i:02d}** " + "w" * 140 + "\n" for i in range(30))
+        (self.sb.backlog_dir / "demo-notes.md").write_text("# demo\n\n## Open\n\n## Done\n")
+        (self.sb.backlog_dir / "demo-later.md").write_text(f"## Later\n\n{later}\n")
+        self.assertEqual(self.rule_lines(), [])
+
+    def test_a_large_later_gets_no_size_rule(self):
+        later = "".join(f"- **Parked {i:03d}** " + "w" * 400 + "\n" for i in range(120))
+        self.sb.write_notes("demo", "# demo\n\n## Open\n", f"## Later\n\n{later}\n## Done\n")
+        lines = self.rule_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn("limit", lines[0])
+
+    def test_a_separate_file_under_the_older_name_gets_a_rule_line(self):
+        self.sb.write_notes("demo", "# demo\n\n## Open\n", "## Later\n\n## Done\n")
+        self.sb.write_backlog("demo", "# demo\n\n## Open\n- Stray edit.\n\n## Done\n")
+        lines = self.rule_lines()
+        self.assertEqual(len(lines), 1)
+        self.assertIn("demo-backlog.md is a separate file from", lines[0])
+
+    def test_due_dates_in_later_fire_and_open_keys_do_not_change(self):
+        self.sb.write_notes("demo", "# demo\n\n## Open\n- Check metrics due: 2026-11-18\n",
+                            "## Later\n\n- Re-measure ranking due: 2026-11-20\n- Not yet due: 2026-12-30\n\n## Done\n- 11-15 x due: 2026-11-01\n")
+        res = self.sb.run_python("import due_steps; lines, come = due_steps.due_lines('demo', '2026-11-22', []); print(lines); print(come)")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines()[0],
+                         "['due 2026-11-18 · Check metrics due: 2026-11-18', 'due 2026-11-20 · Re-measure ranking due: 2026-11-20']")
+        self.assertIn("'2026-11-18 Check metrics due: 2026-11-18'", res.stdout.splitlines()[1])
 
 
 if __name__ == "__main__":

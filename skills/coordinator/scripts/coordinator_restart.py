@@ -22,10 +22,10 @@ a program, is replaced by a new block in a new window of the same session, the
 old block closes, and the command prints the coordinator's old and new
 addresses: its delegates' fleet.parent and briefs still name the old one, so
 they must be told. Its conversation and
-its inbox do not carry over: the backlog does, which is why `ask` comes
-first. `ask` sends the coordinator the user's reason and the Restart steps from
-SKILL.md, and the coordinator replies "ready for restart" when its backlog
-is committed and its watcher is stopped.
+its inbox do not carry over: the notes do, which is why `ask` comes
+first. `ask` sends the coordinator the user's reason and the restart steps from
+the skill's restart.md, and the coordinator replies "ready for restart" when its
+notes are committed and its watcher is stopped.
 
 A coordinator is found by its terminal's labels, fleet.role=coordinator and
 fleet.domain=<domain>. This command sets them on each terminal it starts.
@@ -35,7 +35,7 @@ it, when the inbox is installed. One restarted in its own terminal keeps
 the panel it had.
 
 `restart` and `stop` refuse a coordinator that is working, one that has not
-replied "ready for restart", one whose backlog or second file has uncommitted
+replied "ready for restart", one whose notes file or second file has uncommitted
 changes, and
 one whose prompt box holds a draft. They type "/exit" as key presses and
 stop if the session is still there 40 seconds later, printing its screen: a
@@ -84,8 +84,8 @@ def ask_text(reason: str) -> str:
     stamp = dt.datetime.now().astimezone().strftime("%m-%d %H:%M %Z")
     return (
         f"From coordinator_restart.py, {stamp}: the user asked for this coordinator to restart. {reason} "
-        "This session will exit and a new one will start in this terminal. Take the Restart steps in your coordinator "
-        "skill now: close each inbox question the backlog already answers, bring your backlog's Open section up to "
+        "This session will exit and a new one will start in this terminal. Take the restart steps in your coordinator "
+        "skill's restart.md now: close each inbox question the notes already answer, bring your notes' Open section up to "
         "date in place, with every delegate handle and every open ask as an Ask: sentence with its options, add no "
         "new section, and commit it when Git tracks it, then stop your "
         f"fleet watcher, monitors and background tasks. Start nothing new. When that is done, reply with the single "

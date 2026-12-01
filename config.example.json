@@ -9,5 +9,6 @@
   "user_names": ["Sam"],
   "open_ask_patterns": ["waits on Sam\\b"],
   "check_for_updates": false,
-  "herdr_machine": null
+  "herdr_machine": null,
+  "fast_forward_main_checkouts": false
 }
