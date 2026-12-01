@@ -160,6 +160,27 @@ to a tab gives the tab's label as Herdr shows it, with
 them there. When the config sets `herdr_machine`, the app runs on another
 machine and knows the terminal as `<herdr_machine>/<address>`, as in
 `devvm-fis/t9q`; use that form, which `delegate_start.py` prints.
+**The phone.** When Collie runs on the machine, send each ask you record
+in the inbox to the user's phone too, with `collie walky ask`, in the same
+turn. Collie's Asks list holds it until they answer, and the answer starts
+your next turn as a message. The question is at most 90 characters and ends
+with `?`. Each `--option <id>=<label>` starts with a verb, never a bare Yes
+or No. Add `--fact` for what decides it and `--recommend <id> --why
+<reason>` for your pick. Write the inbox item's ask text into the question
+or the fact, so the two read as one. A session holds five open asks at
+most: send the most consequential. Run it as one command and go on; do not
+wait for the answer. When the command is missing, or Collie refuses because
+Asks is off, skip the phone for the rest of the session and say once that
+`collie asks on`, run by the user, turns it on. Keep each pair in step:
+- An answer from the phone: close the inbox item with that answer, then act
+  on it as on any answer.
+- An answer in the inbox or in this conversation: close the phone's ask with
+  `collie walky cancel <ak_id> --answered`.
+- An ask that no longer applies: close both, the phone's with
+  `--because "<reason>"`.
+- An ask that changed: send the new one with `--replaces <ak_id>`.
+After a compaction, `collie walky asks` lists the open ones.
+
 Batch asks: collect them while work runs and present them in the next
 reply, most consequential first, five at most; the rest wait in Open. An ask
 a delegate is blocked on goes into the reply at once.

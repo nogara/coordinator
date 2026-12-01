@@ -17,6 +17,7 @@ exact command or click, and wait until they say it is done.
 | Herdr app | Shows every session, with delegates nested under their coordinator | yes |
 | Coordinator skills | `/coordinator` and `fleet-sweep`, from this repo | yes |
 | Inbox plugin | One pane for every question, task and finding across sessions | recommended |
+| Collie | The coordinator's asks on the user's phone, answered from Collie's Asks list | optional |
 | Vignette | Screenshot tool that sends drawings to and from agent sessions; macOS 14 or later | optional |
 | Coordinator layout | Herdr layout with pinned coordinators first, inbox counts and colored agent tiles | optional |
 
@@ -152,6 +153,12 @@ claude plugin install inbox@inbox
 It takes effect in new Claude Code sessions, and in open ones after
 `/reload-plugins`. Inside the Herdr app, the first `/inbox` offers to
 install its Herdr panel: tell them to press Install.
+
+When [Collie](https://github.com/AltanS/collie) serves this machine to the
+user's phone, the coordinator also sends each ask there. Collie's Asks list
+is off until the user runs `collie asks on` in a plain terminal (it refuses
+in an agent's pane) or turns it on in Settings → Tricks. On a crew member
+with no switch of its own, the lead's switch decides.
 
 ## 5. Vignette (optional, macOS only)
 
